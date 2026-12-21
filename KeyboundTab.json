@@ -2,13 +2,13 @@
   "Author": "Endfish",
   "Name": "魔光键影 Tab 补全",
   "InternalName": "KeyboundTab",
-  "AssemblyVersion": "1.0.0.0",
+  "AssemblyVersion": "1.0.1.0",
   "Punchline": "手动按快捷键填入当前词条，由自己回车发送。",
   "Description": "魔光键影的手动词条补全工具，支持自定义快捷键、前缀匹配和连续换选。按键只填入当前可见的完整中文词条，由玩家自己按 Enter 发送；读条词条加权但保留其他候选。使用 /kbt 打开设置，/kbt status 查看状态。",
   "ApplicableVersion": "any",
   "RepoUrl": "https://github.com/endfish/KeyboundTab",
   "IconUrl": "https://raw.githubusercontent.com/endfish/KeyboundTab/main/icon.png",
   "DalamudApiLevel": 15,
-  "Changelog": "首个正式版：手动快捷键补全当前可见中文词条，支持前缀匹配、连续换选、读条加权与自定义组合键；保留普通及绿墙词条候选，不自动发送。",
+  "Changelog": "移除固定客户端日期限制，改用 Dalamud 解析的输入接口。成功启动时不再发送聊天提示，登录前跳过更新，减少后台扫描和同步写盘。快捷键只填入词条，仍需手动按 Enter 发送。",
   "Tags": ["gold saucer", "typing", "utility"]
 }
