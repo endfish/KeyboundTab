@@ -1,14 +1,14 @@
+using FFXIVClientStructs.FFXIV.Component.GUI;
+
 namespace KeyboundTab.Native;
 
-internal static class RuntimeCompatibility
+internal static unsafe class RuntimeCompatibility
 {
-    // Input node, focused interface, Chinese text node and duplicate instances
-    // confirmed in the 2026-10-28 game capture. Function RVAs checked offline.
-    // This is a playable preview; manual Enter and shortcut conflicts still need playtesting.
-    private static readonly string SupportedGameVersion = "2026.10.06.0000.0000";
-
-    public static bool CanWrite(string gameVersion) =>
-        gameVersion == SupportedGameVersion;
+    // Dalamud resolves these functions for the loaded executable. Patches can
+    // relocate them even when the input behavior and layouts stay the same.
+    public static bool HasInputFunctions() =>
+        ReadableMemory.IsExecutable((nint)AtkTextInput.MemberFunctionPointers.ProcessKeyShortcut)
+        && ReadableMemory.IsExecutable((nint)AtkComponentTextInput.MemberFunctionPointers.InsertText);
 
     public static string ReadGameVersion()
     {
@@ -16,6 +16,13 @@ internal static class RuntimeCompatibility
         if (executable == null)
             return "unknown";
         var path = Path.Combine(Path.GetDirectoryName(executable)!, "ffxivgame.ver");
-        return File.Exists(path) ? File.ReadAllText(path).Trim() : "unknown";
+        try
+        {
+            return File.ReadAllText(path).Trim();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return "unknown";
+        }
     }
 }

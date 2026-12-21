@@ -1,7 +1,5 @@
 using Dalamud.Bindings.ImGui;
 using Dalamud.Plugin.Services;
-using FFXIVClientStructs.FFXIV.Client.UI;
-using FFXIVClientStructs.FFXIV.Component.GUI;
 using KeyboundTab.Core;
 using KeyboundTab.Diagnostics;
 using Lumina.Excel.Sheets;
@@ -11,7 +9,6 @@ namespace KeyboundTab.Native;
 internal sealed unsafe class CompletionController : IDisposable
 {
     private readonly Configuration configuration;
-    private readonly string gameVersion;
     private readonly IPluginLog log;
     private readonly WordCatalog catalog;
     private readonly GameReader reader = new();
@@ -20,13 +17,15 @@ internal sealed unsafe class CompletionController : IDisposable
     private bool failed;
     private bool settingsOpen;
 
-    public string Status { get; private set; } = "等待进入小游戏并聚焦输入框";
+    private string IdleStatus => this.configuration.Enabled ? "等待进入小游戏并聚焦输入框" : "补全已关闭";
+    public string Status { get; private set; }
+    public bool CanWrite => !this.failed;
 
-    public CompletionController(Configuration configuration, string gameVersion, IDataManager data, IPluginLog log)
+    public CompletionController(Configuration configuration, IDataManager data, IPluginLog log)
     {
         this.configuration = configuration;
-        this.gameVersion = gameVersion;
         this.log = log;
+        this.Status = this.IdleStatus;
         try
         {
             var sheet = data.GetExcelSheet<KTGTypeWordTextData>();
@@ -36,23 +35,10 @@ internal sealed unsafe class CompletionController : IDisposable
         {
             this.catalog = new WordCatalog([]);
             this.Fail(ex, "游戏词库读取失败");
-        }
-        if (!RuntimeCompatibility.CanWrite(gameVersion))
-        {
-            this.Status = "当前游戏版本尚未适配";
             return;
         }
-        try
-        {
-            var moduleBase = System.Diagnostics.Process.GetCurrentProcess().MainModule!.BaseAddress;
-            if ((nint)AtkTextInput.MemberFunctionPointers.ProcessKeyShortcut != moduleBase + 0x687E70
-                || (nint)AtkComponentTextInput.MemberFunctionPointers.InsertText != moduleBase + 0x6B5D80)
-                throw new InvalidOperationException("Native input functions differ from the inspected game executable.");
-        }
-        catch (Exception ex)
-        {
-            this.Fail(ex, "原生输入接口校验失败");
-        }
+        if (!RuntimeCompatibility.HasInputFunctions())
+            this.Fail(new InvalidOperationException("Dalamud did not resolve executable native text input functions."), "无法定位游戏文本输入接口，补全已停止");
     }
 
     private ShortcutBinding Binding => new(this.configuration.Key, this.configuration.Control, this.configuration.Alt, this.configuration.Shift);
@@ -60,11 +46,10 @@ internal sealed unsafe class CompletionController : IDisposable
     public void Tick(bool settingsOpen)
     {
         this.settingsOpen = settingsOpen;
-        if (this.failed || !RuntimeCompatibility.CanWrite(this.gameVersion))
+        if (!this.CanWrite)
             return;
         if (!this.configuration.Enabled)
         {
-            this.Status = "补全已关闭";
             this.Reset();
             return;
         }
@@ -138,7 +123,7 @@ internal sealed unsafe class CompletionController : IDisposable
             this.log.Information("[KeyboundTab] Shortcut: no visible recognized words.");
             return;
         }
-        if (!GameInputWriter.TryReplace(this.gameVersion, addon.Id, snapshot.Input.Raw, selected.Input, out var reason))
+        if (!GameInputWriter.TryReplace(addon.Id, snapshot.Input.Raw, selected.Input, out var reason))
         {
             this.Status = "输入框暂时不可写或定型文菜单已打开，未发送任何文字";
             this.log.Warning("[KeyboundTab] Shortcut: native input rejected; candidates={Count}; reason={Reason}.", candidates.Length, reason);
@@ -152,7 +137,6 @@ internal sealed unsafe class CompletionController : IDisposable
     private void Fail(Exception ex, string reason)
     {
         this.failed = true;
-        this.configuration.Enabled = false;
         this.Reset();
         this.Status = reason;
         this.log.Error(ex, "[KeyboundTab] {Reason}", reason);
@@ -162,6 +146,8 @@ internal sealed unsafe class CompletionController : IDisposable
     {
         this.engine.Reset();
         this.press.Reset();
+        if (this.CanWrite)
+            this.Status = this.IdleStatus;
     }
 
     public void Dispose()

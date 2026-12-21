@@ -14,6 +14,8 @@ public sealed class Plugin : IDalamudPlugin
     [PluginService] internal static IDalamudPluginInterface PluginInterface { get; private set; } = null!;
     [PluginService] internal static ICommandManager Commands { get; private set; } = null!;
     [PluginService] internal static IFramework Framework { get; private set; } = null!;
+    [PluginService] internal static IClientState ClientState { get; private set; } = null!;
+    [PluginService] internal static IGameGui GameGui { get; private set; } = null!;
     [PluginService] internal static IChatGui Chat { get; private set; } = null!;
     [PluginService] internal static IPluginLog Log { get; private set; } = null!;
     [PluginService] internal static IDataManager Data { get; private set; } = null!;
@@ -21,9 +23,9 @@ public sealed class Plugin : IDalamudPlugin
     private readonly Configuration configuration;
     private readonly GameReader reader = new();
     private readonly ProbeRecorder recorder;
-    private readonly string gameVersion = RuntimeCompatibility.ReadGameVersion();
     private readonly CompletionController controller;
     private bool settingsOpen;
+    private bool inputOpen;
     private bool recording = true;
     private bool scanFailed;
     private long nextScan;
@@ -42,10 +44,8 @@ public sealed class Plugin : IDalamudPlugin
             this.configuration.Key = 0x09;
             this.configuration.Control = this.configuration.Alt = this.configuration.Shift = false;
         }
-        if (!this.CanWrite)
-            this.configuration.Enabled = false;
         this.recorder = new ProbeRecorder(PluginInterface.GetPluginConfigDirectory());
-        this.controller = new CompletionController(this.configuration, this.gameVersion, Data, Log);
+        this.controller = new CompletionController(this.configuration, Data, Log);
         Commands.AddHandler("/kbt", new CommandInfo(this.OnCommand)
         {
             HelpMessage = "魔光键影补全设置；on/off 启停，debug 开关本地采集，dump 采集当前界面。",
@@ -54,13 +54,12 @@ public sealed class Plugin : IDalamudPlugin
         PluginInterface.UiBuilder.OpenConfigUi += this.OpenSettings;
         PluginInterface.UiBuilder.OpenMainUi += this.OpenSettings;
         Framework.Update += this.Update;
-        Log.Information("[KeyboundTab] Loaded; game={GameVersion}, supported={Supported}, diagnosticFile={Path}",
-            this.gameVersion, this.CanWrite, this.recorder.PathName);
-        Chat.Print(this.CanWrite ? $"魔光键影补全已加载：{this.Binding} 填词，Enter 自己发送。/kbt 设置。"
-            : "当前游戏版本尚未适配，补全已关闭。/kbt 查看状态。", "KeyboundTab");
+        Log.Information("[KeyboundTab] Loaded; game={GameVersion}, canWrite={CanWrite}, diagnosticFile={Path}",
+            RuntimeCompatibility.ReadGameVersion(), this.controller.CanWrite, this.recorder.PathName);
+        if (!this.controller.CanWrite)
+            Chat.Print($"{this.controller.Status}。/kbt 查看状态。", "KeyboundTab");
     }
 
-    private bool CanWrite => RuntimeCompatibility.CanWrite(this.gameVersion);
     private ShortcutBinding Binding => new(this.configuration.Key, this.configuration.Control, this.configuration.Alt, this.configuration.Shift);
 
     public void Dispose()
@@ -71,7 +70,14 @@ public sealed class Plugin : IDalamudPlugin
         PluginInterface.UiBuilder.OpenMainUi -= this.OpenSettings;
         Commands.RemoveHandler("/kbt");
         this.controller.Dispose();
-        this.recorder.Dispose();
+        try
+        {
+            this.recorder.Dispose();
+        }
+        catch (Exception ex)
+        {
+            Log.Error(ex, "[KeyboundTab] Could not finish writing diagnostic data.");
+        }
     }
 
     private void OpenSettings() => this.settingsOpen = true;
@@ -81,8 +87,8 @@ public sealed class Plugin : IDalamudPlugin
         switch (args.Trim().ToLowerInvariant())
         {
             case "on":
-                if (!this.CanWrite)
-                    Chat.Print("当前游戏版本尚未适配，补全未开启。", "KeyboundTab");
+                if (!this.controller.CanWrite)
+                    Chat.Print(this.controller.Status, "KeyboundTab");
                 else
                 {
                     this.configuration.Enabled = true;
@@ -114,10 +120,29 @@ public sealed class Plugin : IDalamudPlugin
 
     private void Update(IFramework framework)
     {
-        this.controller.Tick(this.settingsOpen);
+        var loggedIn = ClientState.IsLoggedIn;
+        var visible = loggedIn && GameGui.GetAddonByName("KTGInput").IsVisible;
+        if (visible)
+            this.controller.Tick(this.settingsOpen);
+        else if (this.inputOpen)
+            this.controller.Reset();
+        this.inputOpen = visible;
+
+        if (!loggedIn)
+        {
+            this.latest = null;
+            return;
+        }
         if (!this.recording || this.scanFailed || Environment.TickCount64 < this.nextScan)
             return;
         this.nextScan = Environment.TickCount64 + 200;
+        // Avoid a full UI scan and the first JSON/file write on the login frame.
+        // The words can remain visible while the input is temporarily hidden.
+        if (!visible && !GameGui.GetAddonByName("KTGEWord").IsVisible)
+        {
+            this.latest = null;
+            return;
+        }
         this.Capture(false);
     }
 
@@ -145,7 +170,7 @@ public sealed class Plugin : IDalamudPlugin
         if (ImGui.Begin("魔光键影补全设置###KeyboundTab", ref this.settingsOpen, ImGuiWindowFlags.AlwaysAutoResize))
         {
             ImGui.TextUnformatted("快捷键只填词，Enter 由你自己发送。");
-            ImGui.BeginDisabled(!this.CanWrite);
+            ImGui.BeginDisabled(!this.controller.CanWrite);
             var enabled = this.configuration.Enabled;
             if (ImGui.Checkbox("启用补全", ref enabled))
             {
@@ -153,8 +178,6 @@ public sealed class Plugin : IDalamudPlugin
                 this.Save();
             }
             ImGui.EndDisabled();
-            if (!this.CanWrite)
-                ImGui.TextWrapped("当前游戏版本尚未适配，补全已关闭。");
             ImGui.TextWrapped(this.controller.Status);
 
             var currentKey = this.configuration.Key;

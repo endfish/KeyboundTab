@@ -4,6 +4,13 @@ namespace KeyboundTab.Native;
 
 internal static unsafe class ReadableMemory
 {
+    public static bool IsExecutable(nint address) =>
+        address != 0
+        && VirtualQuery(address, out var region, (nuint)sizeof(MemoryBasicInformation)) != 0
+        && region.State == 0x1000
+        && (region.Protect & 0x100) == 0
+        && (region.Protect & 0xFF) is 0x10 or 0x20 or 0x40 or 0x80;
+
     public static bool Contains(void* address, nuint size)
     {
         var current = (nuint)address;

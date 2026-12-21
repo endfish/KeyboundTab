@@ -8,10 +8,10 @@ namespace KeyboundTab.Native;
 
 internal static unsafe class GameInputWriter
 {
-    public static bool TryReplace(string gameVersion, ushort addonId, string expected, string replacement, out string reason)
+    public static bool TryReplace(ushort addonId, string expected, string replacement, out string reason)
     {
-        reason = "unsupported version or empty replacement";
-        if (!RuntimeCompatibility.CanWrite(gameVersion) || replacement.Length == 0 || replacement.Contains('\0'))
+        reason = "empty replacement or embedded null";
+        if (replacement.Length == 0 || replacement.Contains('\0'))
             return false;
         var manager = RaptureAtkUnitManager.Instance();
         reason = "unreadable manager";
